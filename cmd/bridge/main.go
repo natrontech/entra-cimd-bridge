@@ -19,6 +19,10 @@ import (
 // version is set at build time
 var version = "dev"
 
+// maxHeaderBytes caps what an unfinished request can hold in memory, where Go's default of 1 MiB lets a hundred connections use up the chart's memory limit
+// It leaves room for the longest state and code next to the cookies of a hundred remembered approvals
+const maxHeaderBytes = 64 << 10
+
 func main() {
 	if err := run(); err != nil {
 		slog.Error("The bridge stopped", slog.Any("error", err))
@@ -59,8 +63,8 @@ func run() error {
 	}
 
 	servers := []*http.Server{
-		{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute},
-		{Addr: cfg.MetricsListen, Handler: srv.MetricsHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute},
+		{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaderBytes},
+		{Addr: cfg.MetricsListen, Handler: srv.MetricsHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaderBytes},
 	}
 	errs := make(chan error, len(servers))
 	for _, s := range servers {
