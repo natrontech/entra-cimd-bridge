@@ -26,6 +26,9 @@ import (
 // RedirectURI is where the test client receives codes, a loopback address the client's document registers without a port
 const RedirectURI = "http://127.0.0.1:50000/callback"
 
+// WebRedirectURI is the test client's other redirect URI, whose approval can be remembered since it isn't a loopback address
+const WebRedirectURI = "https://client.example/callback"
+
 // Options shape an environment
 type Options struct {
 	// Resources are the URIs of the MCP servers, each of which gets its own app at the IdP
@@ -72,7 +75,7 @@ func New(t testing.TB, opts Options) *Env {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"client_id":                  "https://" + r.Host + r.URL.Path,
 			"client_name":                "Test Client",
-			"redirect_uris":              []string{"http://127.0.0.1/callback"},
+			"redirect_uris":              []string{"http://127.0.0.1/callback", WebRedirectURI},
 			"grant_types":                []string{"authorization_code", "refresh_token"},
 			"response_types":             []string{"code"},
 			"token_endpoint_auth_method": "none",
@@ -193,7 +196,7 @@ func (e *Env) NewBrowser() *Browser {
 
 // Authorize opens an authorization URL and returns where it finally sends the browser to the client
 func (b *Browser) Authorize(authURL string) (*url.URL, error) {
-	return b.Follow(authURL, func(u *url.URL) bool { return u.Scheme == "http" })
+	return b.Follow(authURL, func(u *url.URL) bool { return u.Scheme == "http" || u.Host == "client.example" })
 }
 
 var requestField = regexp.MustCompile(`name="request" value="([^"]+)"`)

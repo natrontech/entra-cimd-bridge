@@ -65,6 +65,12 @@ func TestAuthorizeRedirectsToTheResourcesApp(t *testing.T) {
 	assert.NotEmpty(t, verifier)
 }
 
+// webAuthorizeURL is an authorization request of the test client that comes back to its web redirect URI
+func webAuthorizeURL(env *testenv.Env, resource string) string {
+	authURL, _ := env.AuthorizeURL(resource)
+	return strings.Replace(authURL, url.QueryEscape(testenv.RedirectURI), url.QueryEscape(testenv.WebRedirectURI), 1)
+}
+
 func testenvChallenge(t *testing.T, authURL string) string {
 	u, err := url.Parse(authURL)
 	require.NoError(t, err)
@@ -250,8 +256,7 @@ func TestConsentIsRememberedPerClientAndServer(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA, resourceB}, ConsentTTL: time.Hour})
 	browser := env.NewBrowser()
 	for _, resource := range []string{resourceA, resourceA, resourceB} {
-		authURL, _ := env.AuthorizeURL(resource)
-		to, err := browser.Authorize(authURL)
+		to, err := browser.Authorize(webAuthorizeURL(env, resource))
 		require.NoError(t, err)
 		require.NotEmpty(t, to.Query().Get("code"))
 	}
@@ -259,18 +264,31 @@ func TestConsentIsRememberedPerClientAndServer(t *testing.T) {
 
 	// Another browser has to consent again
 	other := env.NewBrowser()
-	authURL, _ := env.AuthorizeURL(resourceA)
-	_, err := other.Authorize(authURL)
+	_, err := other.Authorize(webAuthorizeURL(env, resourceA))
 	require.NoError(t, err)
 	assert.Equal(t, 1, other.ConsentPages)
+}
+
+func TestLoopbackRedirectsAreAlwaysAskedAbout(t *testing.T) {
+	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}, ConsentTTL: time.Hour})
+	browser := env.NewBrowser()
+
+	// The approval of the client's web redirect URI doesn't cover a program on this computer, and neither does one of the program before
+	_, err := browser.Authorize(webAuthorizeURL(env, resourceA))
+	require.NoError(t, err)
+	for range 2 {
+		authURL, _ := env.AuthorizeURL(resourceA)
+		_, err := browser.Authorize(authURL)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 3, browser.ConsentPages)
 }
 
 func TestConsentIsAskedEveryTimeWithoutTTL(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}})
 	browser := env.NewBrowser()
 	for range 2 {
-		authURL, _ := env.AuthorizeURL(resourceA)
-		_, err := browser.Authorize(authURL)
+		_, err := browser.Authorize(webAuthorizeURL(env, resourceA))
 		require.NoError(t, err)
 	}
 	assert.Equal(t, 2, browser.ConsentPages)
@@ -280,7 +298,7 @@ func TestDeniedConsentReturnsAccessDenied(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}, ConsentTTL: time.Hour})
 	browser := env.NewBrowser()
 	browser.Decision = "deny"
-	authURL, _ := env.AuthorizeURL(resourceA)
+	authURL := webAuthorizeURL(env, resourceA)
 	to, err := browser.Authorize(authURL)
 	require.NoError(t, err)
 	assert.Equal(t, "access_denied", to.Query().Get("error"))
@@ -371,8 +389,7 @@ func TestStateOnlyCompletesInTheBrowserThatStartedIt(t *testing.T) {
 
 	// The attacker consents for themselves, the first time on the consent page and the second time remembered
 	for range 2 {
-		authURL, _ := env.AuthorizeURL(resourceA)
-		idp, err := attacker.Follow(authURL, atIdP)
+		idp, err := attacker.Follow(webAuthorizeURL(env, resourceA), atIdP)
 		require.NoError(t, err)
 
 		// and has the victim's browser complete the IdP URL with its signed state

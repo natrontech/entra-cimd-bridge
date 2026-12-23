@@ -24,7 +24,8 @@ clients:
   # Claude Code, Claude Desktop and claude.ai: claude.ai, Codex: chatgpt.com, VS Code: vscode.dev
   cimd_hosts: [claude.ai, chatgpt.com, vscode.dev]
 
-# How long an approval is remembered per client and MCP server in the browser, 0 asks every time
+# How long an approval is remembered per client, redirect URI and MCP server in the browser, 0 asks every time
+# Clients that redirect to localhost are always asked about, since any program on the computer could be listening there
 consent_ttl: 720h
 
 # One entry per MCP server, each with its own app registration so codes and refresh tokens can't cross between them

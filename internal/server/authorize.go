@@ -18,7 +18,7 @@ import (
 const (
 	// csrfCookie binds a consent form, and the sign-in it starts, to the browser it was shown in
 	csrfCookie = "bridge-csrf"
-	// consentCookiePrefix starts the name of the cookie that remembers one approval, followed by a hash of the client and the MCP server
+	// consentCookiePrefix starts the name of the cookie that remembers one approval, followed by a hash of the client, its redirect URI and the MCP server
 	consentCookiePrefix = "bridge-consent-"
 )
 
@@ -50,10 +50,11 @@ type flowState struct {
 	Browser     string `json:"b"`
 }
 
-// consentGrant is a remembered approval of one client for one MCP server
+// consentGrant is a remembered approval of one client, at the redirect URI the consent page showed, for one MCP server
 type consentGrant struct {
-	ClientID string `json:"c"`
-	Resource string `json:"r"`
+	ClientID    string `json:"c"`
+	RedirectURI string `json:"u"`
+	Resource    string `json:"r"`
 }
 
 func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +96,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	// The client's scope is ignored, since the bridge always requests what the MCP server's entry lists
 	req := authRequest{ClientID: clientID, RedirectURI: redirectURI, State: state, CodeChallenge: q.Get("code_challenge"), Resource: res.uri}
-	if s.hasConsent(r, req.ClientID, res.uri) {
+	if s.hasConsent(r, req) {
 		s.metrics.inc("bridge_authorize_requests_total", "outcome", "remembered")
 		s.redirectToProvider(w, r, req, res, http.StatusFound)
 		return
@@ -141,16 +142,21 @@ func (s *Server) showConsent(w http.ResponseWriter, r *http.Request, req authReq
 		s.internalError(w, r, err)
 		return
 	}
+	loopback := cimd.IsLoopbackRedirect(req.RedirectURI)
+	var remember string
+	if !loopback {
+		remember = humanDuration(s.consentTTL)
+	}
 	clientURL, _ := url.Parse(req.ClientID)
 	redirectURL, _ := url.Parse(req.RedirectURI)
 	s.renderPage(w, http.StatusOK, consentPage, "Allow "+truncate(doc.ClientName, 80)+"?", consentView{
 		ClientName:   truncate(doc.ClientName, 80),
 		ClientHost:   clientURL.Host,
 		RedirectHost: redirectURL.Host,
-		Loopback:     cimd.IsLoopbackRedirect(req.RedirectURI),
+		Loopback:     loopback,
 		ResourceName: res.name,
 		ResourceURI:  res.uri,
-		Remember:     humanDuration(s.consentTTL),
+		Remember:     remember,
 		Request:      form,
 	}, []string{"'self'", origin(res.provider.AuthorizationEndpoint), origin(req.RedirectURI)})
 }
@@ -187,7 +193,7 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	s.metrics.inc("bridge_consent_decisions_total", "decision", "allow")
 	s.log.InfoContext(r.Context(), "Consent given", slog.String("client_id", form.ClientID), slog.String("resource", res.uri))
-	s.rememberConsent(w, r, form.ClientID, res.uri)
+	s.rememberConsent(w, r, form.authRequest)
 	s.redirectToProvider(w, r, form.authRequest, res, http.StatusSeeOther)
 }
 
@@ -243,37 +249,41 @@ func (s *Server) cookieName(name string) string {
 	return name
 }
 
-// consentCookieName names the cookie of one client and MCP server, so approvals of different pairs never overwrite each other
-func (s *Server) consentCookieName(clientID, resource string) string {
-	sum := sha256.Sum256([]byte(clientID + "\x00" + resource))
+// consentCookieName names the cookie of one approval, so different ones never overwrite each other
+func (s *Server) consentCookieName(g consentGrant) string {
+	sum := sha256.Sum256([]byte(g.ClientID + "\x00" + g.RedirectURI + "\x00" + g.Resource))
 	return s.cookieName(consentCookiePrefix + hex.EncodeToString(sum[:8]))
 }
 
-func (s *Server) hasConsent(r *http.Request, clientID, resource string) bool {
-	if s.consentTTL <= 0 {
+// hasConsent reports whether this browser approved the same request before
+// A loopback redirect is asked about every time, since any program on the computer could be listening there this time
+func (s *Server) hasConsent(r *http.Request, req authRequest) bool {
+	if s.consentTTL <= 0 || cimd.IsLoopbackRedirect(req.RedirectURI) {
 		return false
 	}
-	c, err := r.Cookie(s.consentCookieName(clientID, resource))
+	want := consentGrant{ClientID: req.ClientID, RedirectURI: req.RedirectURI, Resource: req.Resource}
+	c, err := r.Cookie(s.consentCookieName(want))
 	if err != nil {
 		return false
 	}
 	var g consentGrant
-	return s.ring.Verify(purposeConsent, c.Value, &g) == nil && g.ClientID == clientID && g.Resource == resource
+	return s.ring.Verify(purposeConsent, c.Value, &g) == nil && g == want
 }
 
-// rememberConsent sets the cookie that skips the consent page for this client and MCP server until consent_ttl is up
+// rememberConsent sets the cookie that skips the consent page for the same request until consent_ttl is up
 // It is SameSite=Lax, since the client sends the person here with a top-level navigation from another site
-func (s *Server) rememberConsent(w http.ResponseWriter, r *http.Request, clientID, resource string) {
-	if s.consentTTL <= 0 {
+func (s *Server) rememberConsent(w http.ResponseWriter, r *http.Request, req authRequest) {
+	if s.consentTTL <= 0 || cimd.IsLoopbackRedirect(req.RedirectURI) {
 		return
 	}
-	value, err := s.ring.Sign(purposeConsent, consentGrant{ClientID: clientID, Resource: resource}, s.consentTTL)
+	grant := consentGrant{ClientID: req.ClientID, RedirectURI: req.RedirectURI, Resource: req.Resource}
+	value, err := s.ring.Sign(purposeConsent, grant, s.consentTTL)
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "Couldn't remember consent", slog.Any("error", err))
 		return
 	}
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is only off for an http issuer on localhost
-		Name:     s.consentCookieName(clientID, resource),
+		Name:     s.consentCookieName(grant),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   int(s.consentTTL.Seconds()),

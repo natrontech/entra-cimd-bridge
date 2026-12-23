@@ -30,7 +30,7 @@ type Config struct {
 	// Providers are the IdPs, by the name resources refer to them with
 	Providers map[string]Provider `yaml:"providers"`
 	Clients   Clients             `yaml:"clients"`
-	// ConsentTTL is how long an approval is remembered per client and MCP server, where 0 asks every time
+	// ConsentTTL is how long an approval is remembered per client, redirect URI and MCP server, where 0 asks every time
 	ConsentTTL time.Duration `yaml:"consent_ttl"`
 	Resources  []Resource    `yaml:"resources"`
 }
