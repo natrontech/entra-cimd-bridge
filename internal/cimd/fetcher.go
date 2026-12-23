@@ -130,7 +130,8 @@ func (f *Fetcher) Fetch(ctx context.Context, clientID string) (*Document, error)
 	}
 	f.opts.Observe("fetched")
 	if ttl > 0 {
-		f.store(clientID, doc, ttl)
+		// clientID is a slice of the whole request it came in, which the cache would keep in memory as its key, while the document's own copy stands alone
+		f.store(doc.ClientID, doc, ttl)
 	}
 	return doc, nil
 }

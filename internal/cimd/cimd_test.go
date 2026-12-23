@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -264,6 +265,17 @@ func TestFetchValidatesAndCaches(t *testing.T) {
 	_, err = f.Fetch(t.Context(), ds.URL+"/client.json")
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, ds.fetches.Load(), "an expired entry is fetched again")
+}
+
+func TestCacheDoesNotKeepTheRequest(t *testing.T) {
+	ds := newDocumentServer(t, serveDocument(""))
+	f := ds.fetcher(t, Options{})
+	clientID := ds.URL + "/client.json"
+	_, err := f.Fetch(t.Context(), clientID)
+	require.NoError(t, err)
+	for key := range f.entries {
+		assert.NotSame(t, unsafe.StringData(clientID), unsafe.StringData(key), "the key shares memory with the request") //nolint:gosec // only compares addresses
+	}
 }
 
 func TestFetchHonorsNoStore(t *testing.T) {
