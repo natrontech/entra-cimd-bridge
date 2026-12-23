@@ -223,6 +223,18 @@ func TestInvalidClientsGetAnErrorPageInsteadOfARedirect(t *testing.T) {
 	}
 }
 
+func TestErrorPagesDoNotRepeatTheRequest(t *testing.T) {
+	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}})
+
+	// Go accepts no-break spaces in a host, so it could spell out a message
+	resp, err := env.NewBrowser().Client.Get(env.Bridge.URL + "/authorize?client_id=" + url.QueryEscape("https://call\u00a0+41\u00a0555/x"))
+	require.NoError(t, err)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.NotContains(t, string(body), "555")
+}
+
 func TestInvalidRequestsAreReturnedToTheClient(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}})
 	authURL, _ := env.AuthorizeURL(resourceA)

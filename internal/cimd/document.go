@@ -37,7 +37,8 @@ type Document struct {
 }
 
 // Error is a rejected client, whose message is safe to show to the person signing in and to return to the client
-// The cause, which may name addresses the bridge resolved, is only for logs
+// It must not repeat anything the request or the client's document says, which would let a link show its own text on the bridge's domain
+// The cause, which may do so or name addresses the bridge resolved, is only for logs
 type Error struct {
 	msg   string
 	cause error
@@ -62,8 +63,8 @@ func Message(err error) string {
 	return "The client can't be verified."
 }
 
-func reject(format string, args ...any) *Error {
-	return &Error{msg: fmt.Sprintf(format, args...)}
+func reject(msg string) *Error {
+	return &Error{msg: msg}
 }
 
 // ParseClientID checks that a client ID is a URL a metadata document may live at
@@ -117,13 +118,13 @@ func parseDocument(clientID string, body []byte) (*Document, error) {
 	case len(doc.ClientSecret) > 0 || len(doc.ClientSecretExpiresAt) > 0:
 		return nil, reject("The client's metadata document contains a client secret.")
 	case authMethod != "none" && authMethod != "private_key_jwt":
-		return nil, reject("The client authenticates with %s, but only none and private_key_jwt are supported.", authMethod)
+		return nil, &Error{msg: "The client's authentication method isn't supported, only none and private_key_jwt are.", cause: fmt.Errorf("token_endpoint_auth_method %q", authMethod)}
 	case len(doc.TokenEndpointAuthMethodsSupported) > 0 && !slices.Contains(doc.TokenEndpointAuthMethodsSupported, authMethod):
-		return nil, reject("The client's metadata document doesn't list %s as a token endpoint authentication method.", authMethod)
+		return nil, reject("The client's metadata document doesn't list its own token endpoint authentication method as supported.")
 	case authMethod == "private_key_jwt" && doc.JWKSURI == "":
 		return nil, reject("The client uses private_key_jwt but its metadata document has no jwks_uri.")
 	case authMethod == "private_key_jwt" && doc.TokenEndpointAuthSigningAlg != "" && doc.TokenEndpointAuthSigningAlg != "RS256":
-		return nil, reject("The client signs token assertions with %s, but only RS256 is supported.", doc.TokenEndpointAuthSigningAlg)
+		return nil, &Error{msg: "The client's assertion signing algorithm isn't supported, only RS256 is.", cause: fmt.Errorf("token_endpoint_auth_signing_alg %q", doc.TokenEndpointAuthSigningAlg)}
 	case len(doc.GrantTypes) > 0 && !slices.Contains(doc.GrantTypes, "authorization_code"):
 		return nil, reject("The client's metadata document doesn't allow the authorization_code grant.")
 	case len(doc.ResponseTypes) > 0 && !slices.Contains(doc.ResponseTypes, "code"):

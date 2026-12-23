@@ -129,7 +129,7 @@ func (f *Fetcher) Fetch(ctx context.Context, clientID string) (*Document, error)
 	}
 	if !f.policy.Allows(u.Hostname()) {
 		f.opts.Observe("rejected")
-		return nil, reject("Clients from %s aren't allowed to sign in here.", u.Hostname())
+		return nil, &Error{msg: "Clients from this host aren't allowed to sign in here.", cause: fmt.Errorf("host %q", u.Hostname())}
 	}
 	if doc, ok := f.cached(clientID); ok {
 		f.opts.Observe("cached")
