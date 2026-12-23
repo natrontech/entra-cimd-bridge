@@ -15,6 +15,7 @@ code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 .warning strong{color:var(--warn)}
 button{display:block;width:100%;font:500 15px/1 inherit;padding:13px;border-radius:999px;border:0;cursor:pointer}
 .primary{background:var(--btn);color:var(--btn-text)}
+.primary:disabled{opacity:.5;cursor:default}
 .secondary{background:transparent;color:var(--muted);margin-top:6px}
 .secondary:hover{color:var(--text)}
 .note{text-align:center;color:var(--muted);font-size:12px;margin:20px 0 0}

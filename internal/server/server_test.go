@@ -1,6 +1,8 @@
 package server_test
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -347,9 +349,13 @@ func TestConsentPage(t *testing.T) {
 	assert.Contains(t, page, "Server A")
 	assert.Contains(t, page, resourceA)
 	assert.Contains(t, page, "any program here could pretend to be Test Client", "loopback redirects get a warning")
-	assert.NotContains(t, page, "<script")
 
+	assert.Contains(t, page, `value="allow" class="primary" disabled>`, "only the script enables Allow")
+
+	// The browser only runs the script that guards the Allow button if the CSP has its hash
 	csp := resp.Header.Get("Content-Security-Policy")
+	script := sha256.Sum256([]byte(strings.Split(strings.Split(page, "<script>")[1], "</script>")[0]))
+	assert.Contains(t, csp, "script-src 'sha256-"+base64.StdEncoding.EncodeToString(script[:])+"'")
 	assert.Contains(t, csp, "frame-ancestors 'none'")
 	assert.Contains(t, csp, "default-src 'none'")
 	assert.Contains(t, csp, "form-action 'self' "+env.IdP.URL+" http://127.0.0.1:50000")

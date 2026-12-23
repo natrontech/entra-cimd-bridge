@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"html/template"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -157,6 +158,7 @@ func (s *Server) showConsent(w http.ResponseWriter, r *http.Request, req authReq
 		ResourceURI:  res.uri,
 		Remember:     remember,
 		Request:      form,
+		Script:       template.JS(consentJS), //nolint:gosec // the script is embedded in the binary, nobody else's input reaches it
 	}, []string{"'self'", origin(res.provider.AuthorizationEndpoint), origin(req.RedirectURI)})
 }
 

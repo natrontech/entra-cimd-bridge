@@ -20,14 +20,16 @@ var (
 	consentPage = template.Must(template.ParseFS(templates, "templates/layout.html", "templates/consent.html"))
 	errorPage   = template.Must(template.ParseFS(templates, "templates/layout.html", "templates/error.html"))
 
-	// style is inlined, and the CSP allows exactly it by its hash, so pages need no other request and no unsafe-inline
+	// style and consentJS are inlined, and the CSP allows exactly them by their hashes, so pages need no other request and no unsafe-inline
 	style     = mustRead("templates/style.css")
-	styleCSS  = template.CSS(style) //nolint:gosec // the style is embedded in the binary, nobody else's input reaches it
-	styleHash = func() string {
-		sum := sha256.Sum256([]byte(style))
-		return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
-	}()
+	consentJS = mustRead("templates/consent.js")
+	inlineCSP = fmt.Sprintf("style-src %s; script-src %s", cspHash(style), cspHash(consentJS))
 )
+
+func cspHash(source string) string {
+	sum := sha256.Sum256([]byte(source))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}
 
 func mustRead(name string) string {
 	b, err := templates.ReadFile(name)
@@ -56,6 +58,7 @@ type consentView struct {
 	// Remember is how long an approval is remembered, empty if it isn't
 	Remember string
 	Request  string
+	Script   template.JS
 }
 
 type errorView struct {
@@ -66,7 +69,7 @@ type errorView struct {
 // renderPage writes an HTML page whose CSP allows forms to post only to formAction, which must cover where the post redirects
 func (s *Server) renderPage(w http.ResponseWriter, status int, tmpl *template.Template, title string, data any, formAction []string) {
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "layout", page{Title: title, Style: styleCSS, Data: data}); err != nil {
+	if err := tmpl.ExecuteTemplate(&buf, "layout", page{Title: title, Style: template.CSS(style), Data: data}); err != nil { //nolint:gosec // the style is embedded in the binary, nobody else's input reaches it
 		s.log.Error("Couldn't render a page", slog.Any("error", err))
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -76,7 +79,7 @@ func (s *Server) renderPage(w http.ResponseWriter, status int, tmpl *template.Te
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", fmt.Sprintf("default-src 'none'; style-src %s; form-action %s; frame-ancestors 'none'; base-uri 'none'", styleHash, strings.Join(formAction, " ")))
+	h.Set("Content-Security-Policy", fmt.Sprintf("default-src 'none'; %s; form-action %s; frame-ancestors 'none'; base-uri 'none'", inlineCSP, strings.Join(formAction, " ")))
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }
