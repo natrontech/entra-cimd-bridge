@@ -3,6 +3,7 @@ package cimd
 import (
 	"crypto/x509"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -356,6 +357,27 @@ func TestFetchRejectsPrivateAddresses(t *testing.T) {
 	_, err = NewFetcher(policy, Options{}).Fetch(t.Context(), ds.URL+"/client.json")
 	require.ErrorIs(t, err, errBlocked)
 	assert.EqualValues(t, 0, ds.fetches.Load())
+}
+
+func TestFetchLeavesNoConnectionOpen(t *testing.T) {
+	var open atomic.Int32
+	ds := &documentServer{Server: httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveDocument("")(w, r, "https://"+r.Host+r.URL.Path)
+	}))}
+	ds.EnableHTTP2 = true
+	ds.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			open.Add(1)
+		case http.StateClosed:
+			open.Add(-1)
+		}
+	}
+	ds.StartTLS()
+	t.Cleanup(ds.Close)
+	_, err := ds.fetcher(t, Options{}).Fetch(t.Context(), ds.URL+"/client.json")
+	require.NoError(t, err)
+	assert.Eventually(t, func() bool { return open.Load() == 0 }, 2*time.Second, 10*time.Millisecond)
 }
 
 func TestFetchFollowsNoRedirects(t *testing.T) {

@@ -94,8 +94,8 @@ func NewFetcher(policy Policy, opts Options) *Fetcher {
 		ResponseHeaderTimeout:  opts.Timeout,
 		MaxResponseHeaderBytes: maxHeaderBytes,
 		ForceAttemptHTTP2:      true,
-		MaxIdleConns:           20,
-		IdleConnTimeout:        90 * time.Second,
+		// Documents are cached and fetched rarely, while anyone could leave an idle connection open per host they name
+		DisableKeepAlives: true,
 	}
 	f.client = &http.Client{
 		Timeout:   opts.Timeout,
