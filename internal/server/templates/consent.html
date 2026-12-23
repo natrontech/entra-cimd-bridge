@@ -22,7 +22,7 @@
   <input type="hidden" name="request" value="{{.Request}}">
   {{- /* Allow starts disabled, since a page can open this one in a sandboxed window that never runs the script guarding it */}}
   <button type="submit" name="decision" value="allow" class="primary" disabled>Allow</button>
-  <button type="submit" name="decision" value="deny" class="secondary">Cancel</button>
+  <button type="submit" name="decision" value="deny" class="secondary">Cancel{{if not .Loopback}} and return to {{.RedirectHost}}{{end}}</button>
 </form>
 <noscript><p class="note">Turn on JavaScript to allow access</p></noscript>
 {{if .Remember}}<p class="note">Remembered in this browser for {{.Remember}}</p>{{end}}
