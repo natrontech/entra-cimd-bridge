@@ -210,7 +210,7 @@ func (s *Server) redirectToProvider(w http.ResponseWriter, r *http.Request, req 
 		"client_id":             {res.creds.ClientID},
 		"response_type":         {"code"},
 		"response_mode":         {"query"},
-		"redirect_uri":          {s.callbackURL},
+		"redirect_uri":          {res.callbackURL},
 		"scope":                 {strings.Join(res.scopes, " ")},
 		"state":                 {state},
 		"code_challenge":        {req.CodeChallenge},

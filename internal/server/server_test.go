@@ -467,6 +467,34 @@ func TestTamperedStateIsRejected(t *testing.T) {
 	assert.Empty(t, resp.Header.Get("Location"), "the code goes nowhere")
 }
 
+func TestCodeFromAnotherProviderGoesNowhere(t *testing.T) {
+	env := testenv.New(t, testenv.Options{Resources: []string{resourceA, resourceB}, ProviderPerResource: true})
+	browser := env.NewBrowser()
+	authURL, _ := env.AuthorizeURL(resourceB)
+	idp, err := browser.Follow(authURL, func(u *url.URL) bool { return u.Path == "/authorize" && u.Host == env.IdP.Listener.Addr().String() })
+	require.NoError(t, err)
+
+	// B's provider is malicious and sends the person on to A's app, with the state and challenge of the sign-in at B
+	q := idp.Query()
+	q.Set("client_id", "app-a")
+	q.Set("scope", "api://app-a/access_as_user offline_access")
+	q.Set("redirect_uri", env.Bridge.URL+"/callback/app-a")
+	idp.RawQuery = q.Encode()
+	resp, err := browser.Client.Get(idp.String())
+	require.NoError(t, err)
+	resp.Body.Close()
+	resp, err = browser.Client.Get(resp.Header.Get("Location"))
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Empty(t, resp.Header.Get("Location"), "A's code goes nowhere")
+
+	// The honest answer still completes
+	to, err := browser.Authorize(authURL)
+	require.NoError(t, err)
+	assert.NotEmpty(t, to.Query().Get("code"))
+}
+
 func TestIdPErrorsReachTheClient(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}})
 	env.IdP.DenyAuthorization = true

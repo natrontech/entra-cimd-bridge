@@ -35,6 +35,8 @@ type Options struct {
 	Resources []string
 	// ConsentTTL is how long consent is remembered
 	ConsentTTL time.Duration
+	// ProviderPerResource configures the IdP as a provider of its own for each resource, named like the resource's app
+	ProviderPerResource bool
 }
 
 // Env is a running bridge with a fake IdP and a host serving the test client's metadata document
@@ -86,18 +88,25 @@ func New(t testing.TB, opts Options) *Env {
 
 	// The configuration goes through the YAML loader, with the secrets from the environment like in production
 	var resources strings.Builder
+	providers := fmt.Sprintf("  test: {issuer: %q}\n", e.IdP.Issuer())
 	for i, uri := range opts.Resources {
 		app := App{ClientID: fmt.Sprintf("app-%c", 'a'+i), ClientSecret: rand.Text(), RedirectURIs: []string{e.Bridge.URL + "/callback"}}
+		provider := "test"
+		if opts.ProviderPerResource {
+			provider = app.ClientID
+			app.RedirectURIs = []string{e.Bridge.URL + "/callback/" + provider}
+			providers += fmt.Sprintf("  %s: {issuer: %q}\n", provider, e.IdP.Issuer())
+		}
 		e.IdP.AddApp(app)
 		e.Apps[uri] = app
 		secretVar := fmt.Sprintf("TEST_SECRET_%d", i)
 		t.Setenv(secretVar, app.ClientSecret)
-		fmt.Fprintf(&resources, "  - uri: %s\n    name: Server %c\n    provider: test\n    client_id: %s\n    client_secret: ${%s}\n    scopes: [api://%s/access_as_user, offline_access]\n",
-			uri, 'A'+i, app.ClientID, secretVar, app.ClientID)
+		fmt.Fprintf(&resources, "  - uri: %s\n    name: Server %c\n    provider: %s\n    client_id: %s\n    client_secret: ${%s}\n    scopes: [api://%s/access_as_user, offline_access]\n",
+			uri, 'A'+i, provider, app.ClientID, secretVar, app.ClientID)
 	}
 	t.Setenv("TEST_SIGNING_KEY", rand.Text()+rand.Text())
-	yaml := fmt.Sprintf("issuer: %s\nsigning_keys: [\"${TEST_SIGNING_KEY}\"]\nproviders:\n  test:\n    issuer: %s\nclients:\n  cimd_hosts: [\"127.0.0.1\"]\nconsent_ttl: %s\nresources:\n%s",
-		e.Bridge.URL, e.IdP.Issuer(), opts.ConsentTTL, resources.String())
+	yaml := fmt.Sprintf("issuer: %s\nsigning_keys: [\"${TEST_SIGNING_KEY}\"]\nproviders:\n%sclients:\n  cimd_hosts: [\"127.0.0.1\"]\nconsent_ttl: %s\nresources:\n%s",
+		e.Bridge.URL, providers, opts.ConsentTTL, resources.String())
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)

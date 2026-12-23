@@ -65,7 +65,7 @@ The `scope` the client sends is ignored, the bridge always requests the scopes f
 
 Use the app registration of the MCP server itself (Entra allows an app to request tokens for its own API), or create a separate one that only has permissions on the MCP server's API. Then:
 
-1. Add `https://<bridge>/callback` as a **Web** redirect URI.
+1. Add `https://<bridge>/callback` as a **Web** redirect URI. If you configure several `providers`, each has its own one instead, `https://<bridge>/callback/<provider>`, so a malicious IdP can't get hold of another one's codes.
 2. Add a federated identity credential for the bridge's service account: the issuer is your cluster's service account issuer, the subject `system:serviceaccount:<namespace>:<service-account>` and the audience `api://AzureADTokenExchange`. Outside Kubernetes, create a client secret instead.
 3. Make sure the delegated scope, e.g. `api://<client-id>/access_as_user`, has admin consent and `requestedAccessTokenVersion` is 2.
 

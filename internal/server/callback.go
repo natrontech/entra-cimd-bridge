@@ -35,6 +35,15 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An answer at another provider's callback isn't from the one this sign-in is for, whose token endpoint must never see its code
+	res, ok := s.byURI[st.Resource]
+	if !ok || s.issuer+r.URL.EscapedPath() != res.callbackURL {
+		s.metrics.inc("bridge_callbacks_total", "outcome", "wrong_provider")
+		s.log.WarnContext(r.Context(), "Rejected a callback that isn't the one of the sign-in's provider", slog.String("client_id", st.ClientID), slog.String("resource", st.Resource))
+		s.errorPage(w, http.StatusBadRequest, "Sign-in failed", "This sign-in can't be completed. Start it again from your app.")
+		return
+	}
+
 	if idpError := q.Get("error"); idpError != "" {
 		code, description := upstream.AuthorizeError(idpError, q.Get("error_description"))
 		s.metrics.inc("bridge_callbacks_total", "outcome", "error")

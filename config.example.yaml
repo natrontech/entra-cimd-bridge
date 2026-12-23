@@ -12,6 +12,7 @@ signing_keys:
   - ${BRIDGE_KEY_CURRENT}
 
 # The IdPs, found through OIDC discovery at startup
+# With more than one, the redirect URI to register at each is /callback/<name> instead of /callback
 providers:
   entra:
     issuer: https://login.microsoftonline.com/${ENTRA_TENANT_ID}/v2.0

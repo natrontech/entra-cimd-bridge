@@ -45,8 +45,7 @@ type Options struct {
 
 // Server is a configured bridge
 type Server struct {
-	issuer      string
-	callbackURL string
+	issuer string
 	// secureCookies is set when the issuer is https, which it is everywhere but on a developer's machine
 	secureCookies bool
 	ring          *signing.Ring
@@ -66,6 +65,8 @@ type resource struct {
 	scopes   []string
 	provider *upstream.Provider
 	creds    upstream.Credentials
+	// callbackURL is where the provider sends people back to
+	callbackURL string
 }
 
 // New creates a server, discovering every provider first so a broken IdP setting fails at startup
@@ -90,7 +91,6 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Server, error)
 
 	s := &Server{
 		issuer:        cfg.Issuer,
-		callbackURL:   cfg.Issuer + "/callback",
 		secureCookies: strings.HasPrefix(cfg.Issuer, "https://"),
 		ring:          ring,
 		byURI:         map[string]*resource{},
@@ -116,12 +116,18 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Server, error)
 		providers[name] = p
 	}
 	for _, r := range cfg.Resources {
+		// Each of several providers gets a callback of its own, so one of them can't pass off a code it had another one issue as its own (RFC 9700 section 4.4)
+		callbackURL := cfg.Issuer + "/callback"
+		if len(providers) > 1 {
+			callbackURL += "/" + url.PathEscape(r.Provider)
+		}
 		res := &resource{
-			uri:      r.URI,
-			name:     r.Name,
-			scopes:   r.Scopes,
-			provider: providers[r.Provider],
-			creds:    upstream.Credentials{ClientID: r.ClientID, ClientSecret: r.ClientSecret},
+			uri:         r.URI,
+			name:        r.Name,
+			scopes:      r.Scopes,
+			provider:    providers[r.Provider],
+			creds:       upstream.Credentials{ClientID: r.ClientID, ClientSecret: r.ClientSecret},
+			callbackURL: callbackURL,
 		}
 		s.resources = append(s.resources, res)
 		s.byURI[r.URI] = res
@@ -142,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /authorize", s.handleAuthorize)
 	mux.Handle("POST /consent", s.crossOriginProtection(http.HandlerFunc(s.handleConsent)))
 	mux.HandleFunc("GET /callback", s.handleCallback)
+	mux.HandleFunc("GET /callback/{provider}", s.handleCallback)
 	mux.HandleFunc("POST /token", s.handleToken)
 	mux.HandleFunc("OPTIONS /token", s.handleTokenPreflight)
 	mux.HandleFunc("GET /healthz", handleHealth)

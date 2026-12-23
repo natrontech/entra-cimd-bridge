@@ -115,7 +115,7 @@ func (s *Server) exchange(r *http.Request) (*upstream.Token, *resource, *tokenEr
 		// The IdP issued the code for the bridge's callback, so that is the redirect URI it expects back
 		upstreamForm.Set("code", code)
 		upstreamForm.Set("code_verifier", verifier)
-		upstreamForm.Set("redirect_uri", s.callbackURL)
+		upstreamForm.Set("redirect_uri", res.callbackURL)
 	case "refresh_token":
 		if form.Get("refresh_token") == "" {
 			return nil, nil, &tokenError{http.StatusBadRequest, "invalid_request", "refresh_token is required."}
