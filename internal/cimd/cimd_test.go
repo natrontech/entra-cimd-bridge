@@ -346,39 +346,14 @@ func TestFetchRejectsPrivateAddresses(t *testing.T) {
 	assert.EqualValues(t, 0, ds.fetches.Load())
 }
 
-func TestFetchChecksEveryRedirect(t *testing.T) {
+func TestFetchFollowsNoRedirects(t *testing.T) {
 	target := newDocumentServer(t, serveDocument(""))
 	start := newDocumentServer(t, func(w http.ResponseWriter, r *http.Request, _ string) {
 		http.Redirect(w, r, target.URL+"/client.json", http.StatusFound)
 	})
-	f := start.fetcher(t, Options{})
-
-	// Only the first server's port counts as public, so the redirect leads to a refused address
-	allowed := netip.MustParseAddrPort(strings.TrimPrefix(start.URL, "https://"))
-	f.refuse = func(a netip.AddrPort) bool { return a.Port() != allowed.Port() }
-
-	_, err := f.Fetch(t.Context(), start.URL+"/client.json")
-	require.ErrorIs(t, err, errBlocked)
-	assert.EqualValues(t, 1, start.fetches.Load())
-	assert.EqualValues(t, 0, target.fetches.Load())
-}
-
-func TestFetchRefusesRedirectsToHostsOutsideThePolicy(t *testing.T) {
-	target := newDocumentServer(t, serveDocument(""))
-	start := newDocumentServer(t, func(w http.ResponseWriter, r *http.Request, _ string) {
-		http.Redirect(w, r, strings.Replace(target.URL, "127.0.0.1", "localhost", 1)+"/client.json", http.StatusFound)
-	})
-	_, err := start.fetcher(t, Options{}).Fetch(t.Context(), start.URL+"/client.json")
-	require.ErrorContains(t, err, "isn't allowed to serve client metadata documents")
-	assert.EqualValues(t, 0, target.fetches.Load(), "an open redirect on an allowed host can't lead to a host the policy leaves out")
-}
-
-func TestFetchRefusesRedirectsAwayFromHTTPS(t *testing.T) {
-	start := newDocumentServer(t, func(w http.ResponseWriter, r *http.Request, _ string) {
-		http.Redirect(w, r, "http://127.0.0.1:1/client.json", http.StatusFound)
-	})
 	_, err := start.fetcher(t, Options{}).Fetch(t.Context(), start.URL+"/client.json")
 	require.Error(t, err)
+	assert.EqualValues(t, 0, target.fetches.Load(), "an open redirect on an allowed host can't lead to another host")
 }
 
 func mustJSON(t *testing.T, v any) []byte {

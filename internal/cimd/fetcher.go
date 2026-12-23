@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,7 +23,7 @@ type Options struct {
 	RootCAs *x509.CertPool
 	// MaxSize caps a document, 5 KiB by default as the CIMD draft suggests
 	MaxSize int64
-	// Timeout caps a whole fetch including redirects, 5 seconds by default
+	// Timeout caps a whole fetch, 5 seconds by default
 	Timeout time.Duration
 	// DefaultTTL is how long a document without cache headers is kept, 5 minutes by default
 	DefaultTTL time.Duration
@@ -36,9 +35,6 @@ type Options struct {
 	Observe func(outcome string)
 }
 
-// maxRedirects is how many redirects a fetch follows, each of which must stay on https and on a host the policy allows
-const maxRedirects = 3
-
 // maxHeaderBytes caps the response headers of a document host, which would otherwise be allowed 10 MiB next to a body of a few KiB
 const maxHeaderBytes = 64 << 10
 
@@ -49,8 +45,6 @@ type Fetcher struct {
 	opts   Options
 	client *http.Client
 	now    func() time.Time
-	// refuse reports the addresses fetches must not connect to
-	refuse func(netip.AddrPort) bool
 
 	mu      sync.Mutex
 	entries map[string]entry
@@ -85,11 +79,12 @@ func NewFetcher(policy Policy, opts Options) *Fetcher {
 		opts.Observe = func(string) {}
 	}
 
-	f := &Fetcher{policy: policy, opts: opts, now: time.Now, entries: map[string]entry{}, jwksEntries: map[string]jwksEntry{}, refuse: refusePrivate}
+	f := &Fetcher{policy: policy, opts: opts, now: time.Now, entries: map[string]entry{}, jwksEntries: map[string]jwksEntry{}}
+	refuse := refusePrivate
 	if opts.AllowPrivateAddresses {
-		f.refuse = func(netip.AddrPort) bool { return false }
+		refuse = func(netip.AddrPort) bool { return false }
 	}
-	dialer := &net.Dialer{Timeout: opts.Timeout, Control: dialControl(func(a netip.AddrPort) bool { return f.refuse(a) })}
+	dialer := &net.Dialer{Timeout: opts.Timeout, Control: dialControl(refuse)}
 	transport := &http.Transport{
 		// A proxy would connect to the target itself, so the dial check would only ever see the proxy's address
 		Proxy:                  nil,
@@ -105,20 +100,8 @@ func NewFetcher(policy Policy, opts Options) *Fetcher {
 	f.client = &http.Client{
 		Timeout:   opts.Timeout,
 		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > maxRedirects {
-				return errors.New("too many redirects")
-			}
-			if req.URL.Scheme != "https" {
-				return errors.New("redirect to a URL that isn't https")
-			}
-
-			// Otherwise an open redirect on an allowed host would let any host serve documents in its name
-			if !f.policy.Allows(req.URL.Hostname()) {
-				return fmt.Errorf("redirect to %s, which isn't allowed to serve client metadata documents", req.URL.Hostname())
-			}
-			return nil
-		},
+		// The CIMD draft forbids following redirects, since an open redirect on an allowed host would let another host serve documents in its name
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return f
 }

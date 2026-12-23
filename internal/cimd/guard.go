@@ -12,7 +12,7 @@ import (
 var errBlocked = errors.New("not a public address")
 
 // dialControl refuses connections to addresses refuse reports, and to anything that isn't an IP address since the dialer only passes resolved ones
-// Running on every connection, it covers redirects and defeats DNS rebinding, where a check before the fetch would not
+// Running on every connection, it defeats DNS rebinding, where a check before the fetch would not
 func dialControl(refuse func(netip.AddrPort) bool) func(string, string, syscall.RawConn) error {
 	return func(_, address string, _ syscall.RawConn) error {
 		addrPort, err := netip.ParseAddrPort(address)
