@@ -6,12 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
 
 // maxClientIDLength keeps absurd client IDs from ever being fetched or signed into a state
 const maxClientIDLength = 2000
+
+// redirectHost is an ASCII host name or an IPv6 address without a zone, with an optional port
+// The consent page shows the host and puts it into its CSP, so it must neither pass for another domain nor add directives
+var redirectHost = regexp.MustCompile(`^([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]*)?$`)
 
 // Document is the part of a client's metadata document the bridge reads
 type Document struct {
@@ -176,6 +181,8 @@ func CheckRedirectURI(uri string) error {
 		return reject("The redirect_uri isn't a valid absolute URL.")
 	case u.User != nil || strings.Contains(uri, "#"):
 		return reject("The redirect_uri must not contain a username, password or fragment.")
+	case !redirectHost.MatchString(u.Host):
+		return reject("The redirect_uri must have a plain ASCII host, with punycode for international names.")
 	case u.Scheme == "https", isLoopback(u):
 		return nil
 	default:

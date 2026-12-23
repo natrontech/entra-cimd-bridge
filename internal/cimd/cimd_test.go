@@ -133,17 +133,23 @@ func TestRedirectMatching(t *testing.T) {
 
 func TestRedirectPolicy(t *testing.T) {
 	for uri, ok := range map[string]bool{
-		"https://claude.ai/api/mcp/auth_callback": true,
-		"http://localhost:1234/callback":          true,
-		"http://127.0.0.1/callback":               true,
-		"http://[::1]:8080/callback":              true,
-		"http://example.com/callback":             false,
-		"http://127.0.0.2/callback":               false,
-		"cursor://anysphere/oauth/callback":       false,
-		"https://example.com/cb#frag":             false,
-		"https://user@example.com/cb":             false,
-		"/callback":                               false,
-		"":                                        false,
+		"https://claude.ai/api/mcp/auth_callback":          true,
+		"http://localhost:1234/callback":                   true,
+		"http://127.0.0.1/callback":                        true,
+		"http://[::1]:8080/callback":                       true,
+		"http://example.com/callback":                      false,
+		"http://127.0.0.2/callback":                        false,
+		"cursor://anysphere/oauth/callback":                false,
+		"https://example.com/cb#frag":                      false,
+		"https://user@example.com/cb":                      false,
+		"/callback":                                        false,
+		"https://[2606:4700::1111]:8443/cb":                true,
+		"https://xn--laude-6ue.ai/cb":                      true,
+		"https://\u0441laude.ai/cb":                        false,
+		"https://%D1%81laude.ai/cb":                        false,
+		"https://a;frame-ancestors.example/cb":             false,
+		"https://[::1%25x;%20frame-ancestors%20*;%20a]/cb": false,
+		"": false,
 	} {
 		assert.Equal(t, ok, CheckRedirectURI(uri) == nil, uri)
 	}
