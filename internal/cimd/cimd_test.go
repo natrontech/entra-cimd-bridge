@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +55,12 @@ func TestDocumentValidation(t *testing.T) {
 	}
 	_, err := parseDocument(id, mustJSON(t, valid))
 	require.NoError(t, err)
+
+	spoofed := maps.Clone(valid)
+	spoofed["client_name"] = "\u202eApp\u2066\n"
+	doc, err := parseDocument(id, mustJSON(t, spoofed))
+	require.NoError(t, err)
+	assert.Equal(t, "App", doc.ClientName, "characters that rearrange text are dropped")
 
 	privateKey := map[string]any{}
 	for k, v := range valid {

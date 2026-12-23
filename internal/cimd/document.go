@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // maxClientIDLength keeps absurd client IDs from ever being fetched or signed into a state
@@ -108,10 +109,18 @@ func parseDocument(clientID string, body []byte) (*Document, error) {
 	}
 	doc.TokenEndpointAuthMethod = authMethod
 
+	// Control and format characters like a right-to-left override would let a name rearrange the text around it on the consent page
+	doc.ClientName = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf) {
+			return -1
+		}
+		return r
+	}, doc.ClientName))
+
 	switch {
 	case doc.ClientID != clientID:
 		return nil, reject("The client's metadata document names a different client_id.")
-	case strings.TrimSpace(doc.ClientName) == "":
+	case doc.ClientName == "":
 		return nil, reject("The client's metadata document has no client_name.")
 	case len(doc.RedirectURIs) == 0:
 		return nil, reject("The client's metadata document lists no redirect_uris.")
