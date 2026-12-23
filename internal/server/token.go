@@ -90,9 +90,9 @@ func (s *Server) exchange(r *http.Request) (*upstream.Token, *resource, *tokenEr
 	if authErr := s.authenticateClient(r.Context(), r, doc); authErr != nil {
 		return nil, nil, authErr
 	}
-	res, err := s.resourceFor(form["resource"])
-	if err != nil {
-		return nil, nil, &tokenError{http.StatusBadRequest, "invalid_target", err.Error()}
+	res, problem := s.resourceFor(form["resource"])
+	if problem != "" {
+		return nil, nil, &tokenError{http.StatusBadRequest, "invalid_target", problem}
 	}
 
 	// resource is never forwarded, since Entra rejects it next to scopes, and the mapped scopes stand in for it

@@ -80,22 +80,21 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// From here on errors go back to the client, with its state so it can match them to its request
-	state := q.Get("state")
-	if code, description := checkAuthorizeParams(q); code != "" {
+	// Nobody approved the client yet, so redirecting errors to it would let any client that may sign in here use the bridge as an open redirector (RFC 9700 section 4.11.2)
+	if problem := checkAuthorizeParams(q); problem != "" {
 		s.metrics.inc("bridge_authorize_requests_total", "outcome", "invalid_request")
-		s.redirectError(w, r, redirectURI, state, code, description, http.StatusFound)
+		s.errorPage(w, http.StatusBadRequest, "This sign-in request is invalid", problem)
 		return
 	}
-	res, err := s.resourceFor(q["resource"])
-	if err != nil {
+	res, problem := s.resourceFor(q["resource"])
+	if problem != "" {
 		s.metrics.inc("bridge_authorize_requests_total", "outcome", "invalid_target")
-		s.redirectError(w, r, redirectURI, state, "invalid_target", err.Error(), http.StatusFound)
+		s.errorPage(w, http.StatusBadRequest, "This sign-in request is invalid", problem)
 		return
 	}
 
 	// The client's scope is ignored, since the bridge always requests what the MCP server's entry lists
-	req := authRequest{ClientID: clientID, RedirectURI: redirectURI, State: state, CodeChallenge: q.Get("code_challenge"), Resource: res.uri}
+	req := authRequest{ClientID: clientID, RedirectURI: redirectURI, State: q.Get("state"), CodeChallenge: q.Get("code_challenge"), Resource: res.uri}
 	if s.hasConsent(r, req) {
 		s.metrics.inc("bridge_authorize_requests_total", "outcome", "remembered")
 		s.redirectToProvider(w, r, req, res, http.StatusFound)
@@ -105,24 +104,24 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	s.showConsent(w, r, req, doc, res)
 }
 
-// checkAuthorizeParams returns the OAuth error for an authorization request the bridge can't serve, or nothing
-func checkAuthorizeParams(q url.Values) (code, description string) {
+// checkAuthorizeParams explains why the bridge can't serve an authorization request, or returns nothing
+func checkAuthorizeParams(q url.Values) string {
 	for _, name := range []string{"response_type", "state", "code_challenge", "code_challenge_method"} {
 		if len(q[name]) > 1 {
-			return "invalid_request", "The request repeats " + name + "."
+			return "The request repeats " + name + "."
 		}
 	}
 	switch {
 	case q.Get("response_type") != "code":
-		return "unsupported_response_type", "Only the code response type is supported."
+		return "Only the code response type is supported."
 	case q.Get("code_challenge_method") != "S256":
-		return "invalid_request", "PKCE with code_challenge_method S256 is required."
+		return "PKCE with code_challenge_method S256 is required."
 	case !pkceValue.MatchString(q.Get("code_challenge")):
-		return "invalid_request", "The code_challenge must be 43 to 128 characters."
+		return "The code_challenge must be 43 to 128 characters."
 	case len(q.Get("state")) > maxStateLength:
-		return "invalid_request", "The state is too long."
+		return "The state is too long."
 	}
-	return "", ""
+	return ""
 }
 
 // rejectClient shows why a client can't sign in, without ever redirecting to it

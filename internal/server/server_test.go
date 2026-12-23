@@ -169,13 +169,6 @@ func TestTokenRejectsFloodsOfParameters(t *testing.T) {
 func TestUnknownResourceIsInvalidTarget(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA, resourceB}})
 
-	authURL, _ := env.AuthorizeURL("https://unknown.example/mcp")
-	to, err := env.NewBrowser().Authorize(authURL)
-	require.NoError(t, err)
-	assert.Equal(t, "invalid_target", to.Query().Get("error"))
-	assert.Equal(t, "client-state", to.Query().Get("state"))
-	assert.Equal(t, env.Bridge.URL, to.Query().Get("iss"))
-
 	status, body := env.Token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}, "resource": {"https://unknown.example/mcp"}})
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, "invalid_target", body["error"])
@@ -185,9 +178,10 @@ func TestUnknownResourceIsInvalidTarget(t *testing.T) {
 func TestResourceIsRequiredWithSeveralServers(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA, resourceB}})
 	authURL, _ := env.AuthorizeURL("")
-	to, err := env.NewBrowser().Authorize(authURL)
+	resp, err := env.NewBrowser().Client.Get(authURL)
 	require.NoError(t, err)
-	assert.Equal(t, "invalid_target", to.Query().Get("error"))
+	resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 
 	status, body := env.Token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}})
 	assert.Equal(t, http.StatusBadRequest, status)
@@ -248,32 +242,32 @@ func TestErrorPagesDoNotRepeatTheRequest(t *testing.T) {
 	assert.NotContains(t, string(body), "555")
 }
 
-func TestInvalidRequestsAreReturnedToTheClient(t *testing.T) {
+func TestInvalidRequestsGetAnErrorPageInsteadOfARedirect(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}})
 	authURL, _ := env.AuthorizeURL(resourceA)
-	for name, tc := range map[string]struct {
-		change func(url.Values)
-		want   string
-	}{
-		"plain PKCE":       {func(q url.Values) { q.Set("code_challenge_method", "plain") }, "invalid_request"},
-		"no PKCE":          {func(q url.Values) { q.Del("code_challenge"); q.Del("code_challenge_method") }, "invalid_request"},
-		"short challenge":  {func(q url.Values) { q.Set("code_challenge", "abc") }, "invalid_request"},
-		"token response":   {func(q url.Values) { q.Set("response_type", "token") }, "unsupported_response_type"},
-		"two resources":    {func(q url.Values) { q["resource"] = []string{resourceA, resourceB} }, "invalid_target"},
-		"repeated state":   {func(q url.Values) { q["state"] = []string{"a", "b"} }, "invalid_request"},
-		"state too long":   {func(q url.Values) { q.Set("state", strings.Repeat("s", 2000)) }, "invalid_request"},
-		"unknown resource": {func(q url.Values) { q.Set("resource", resourceB) }, "invalid_target"},
+	for name, change := range map[string]func(url.Values){
+		"plain PKCE":       func(q url.Values) { q.Set("code_challenge_method", "plain") },
+		"no PKCE":          func(q url.Values) { q.Del("code_challenge"); q.Del("code_challenge_method") },
+		"short challenge":  func(q url.Values) { q.Set("code_challenge", "abc") },
+		"token response":   func(q url.Values) { q.Set("response_type", "token") },
+		"two resources":    func(q url.Values) { q["resource"] = []string{resourceA, resourceB} },
+		"repeated state":   func(q url.Values) { q["state"] = []string{"a", "b"} },
+		"state too long":   func(q url.Values) { q.Set("state", strings.Repeat("s", 2000)) },
+		"unknown resource": func(q url.Values) { q.Set("resource", resourceB) },
 	} {
 		u, err := url.Parse(authURL)
 		require.NoError(t, err)
 		q := u.Query()
-		tc.change(q)
+		change(q)
 		u.RawQuery = q.Encode()
 
-		to, err := env.NewBrowser().Authorize(u.String())
+		resp, err := env.NewBrowser().Client.Get(u.String())
 		require.NoError(t, err, name)
-		assert.Equal(t, tc.want, to.Query().Get("error"), name)
-		assert.Equal(t, env.Bridge.URL, to.Query().Get("iss"), name)
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, name)
+		assert.Empty(t, resp.Header.Get("Location"), name)
+		assert.Contains(t, string(body), "This sign-in request is invalid", name)
 	}
 }
 

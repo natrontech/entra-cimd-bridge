@@ -23,7 +23,7 @@ It passes the IdP's codes and tokens through unchanged; `README.md` explains the
   Breaking changes to the config, the chart's values or the `resource` package bump the major version, or the minor one while it is `0.x`.
 - The bridge stays stateless and issues no tokens of its own: anything it needs back later travels signed through the IdP or a cookie.
 - Never log or render codes, tokens, secrets or query strings.
-- Until a client and its redirect URI are verified, errors go to an error page, never to a redirect.
+- Until the person approved a client, errors go to an error page, never to a redirect.
 - A new config key goes into `config.example.yaml`, the README's table and the chart's `values.yaml`.
 - `make test` and `make lint` must pass; tests use testify.
 

@@ -4,8 +4,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -169,23 +167,23 @@ func (s *Server) crossOriginProtection(next http.Handler) http.Handler {
 	return protection.Handler(next)
 }
 
-// resourceFor picks the MCP server a request is for, where a bridge for a single one doesn't need to be told
-func (s *Server) resourceFor(values []string) (*resource, error) {
+// resourceFor picks the MCP server a request is for, or explains why it can't, where a bridge for a single one doesn't need to be told
+func (s *Server) resourceFor(values []string) (*resource, string) {
 	values = slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == "" })
 	switch len(values) {
 	case 0:
 		if len(s.resources) == 1 {
-			return s.resources[0], nil
+			return s.resources[0], ""
 		}
-		return nil, errors.New("resource is required, naming the MCP server the token is for")
+		return nil, "The request must name the MCP server it is for as its resource."
 	case 1:
 	default:
-		return nil, errors.New("only one resource per request is supported")
+		return nil, "Only one resource per request is supported."
 	}
 	if res, ok := s.byURI[canonicalURI(values[0])]; ok {
-		return res, nil
+		return res, ""
 	}
-	return nil, fmt.Errorf("%s isn't an MCP server this authorization server signs in to", values[0])
+	return nil, "The resource isn't an MCP server this authorization server signs in to."
 }
 
 // canonicalURI accepts a resource with an uppercase scheme or host, or a trailing slash, as the MCP spec asks servers to
