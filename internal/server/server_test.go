@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -151,6 +152,18 @@ func TestTokenRejectsClientSecrets(t *testing.T) {
 	status, body := env.Token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}, "client_secret": {"s"}})
 	assert.Equal(t, http.StatusUnauthorized, status)
 	assert.Equal(t, "invalid_client", body["error"])
+}
+
+func TestTokenRejectsFloodsOfParameters(t *testing.T) {
+	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}})
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}}
+	for i := range 100 {
+		form.Set(fmt.Sprintf("p%d", i), "")
+	}
+	status, body := env.Token(form)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, "invalid_request", body["error"])
+	assert.Empty(t, env.IdP.TokenRequests())
 }
 
 func TestUnknownResourceIsInvalidTarget(t *testing.T) {

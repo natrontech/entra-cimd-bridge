@@ -2,6 +2,9 @@ module github.com/natrontech/entra-cimd-bridge
 
 go 1.27.1
 
+// Parsed parameters take up many times their size in memory, and no OAuth request has more than a few
+godebug urlmaxqueryparams=50
+
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.9
