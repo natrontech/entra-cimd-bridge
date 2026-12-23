@@ -202,7 +202,7 @@ func TestCodeIsBoundToItsServer(t *testing.T) {
 	code, verifier := env.Code(serverA)
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}, "redirect_uri": {testenv.RedirectURI}}
 
-	// Redeemed for B, the code goes to the IdP with B's app, which it wasn't issued to
+	// The code is sealed for A, so it can't be redeemed for B
 	form.Set("resource", serverB)
 	status, body := env.Token(form)
 	assert.Equal(t, http.StatusBadRequest, status)

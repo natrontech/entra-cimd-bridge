@@ -5,8 +5,8 @@ issuer: https://mcp-auth.natron.ch
 listen: ":8080"
 metrics_listen: ":9090"
 
-# Keys of at least 32 bytes that sign the state and the consent cookie: the first signs, all verify
-# To rotate, put the new key first, keep the old one for consent_ttl, then drop it
+# Keys of at least 32 bytes that sign the state and the consent cookie and seal codes and refresh tokens: the first signs and seals, all verify and open
+# To rotate, put the new key first and keep the old one for consent_ttl and as long as refresh tokens may go unused (90 days in Entra), then drop it
 # openssl rand -base64 48
 signing_keys:
   - ${BRIDGE_KEY_CURRENT}

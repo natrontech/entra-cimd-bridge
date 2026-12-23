@@ -25,7 +25,7 @@ type Config struct {
 	Listen string `yaml:"listen"`
 	// MetricsListen is the address of /metrics, :9090 by default, kept apart so the metrics never face the internet
 	MetricsListen string `yaml:"metrics_listen"`
-	// SigningKeys sign the state and the consent cookie, where the first signs and all verify
+	// SigningKeys sign the state and the consent cookie and seal codes and refresh tokens, where the first signs and seals and all verify and open
 	SigningKeys []string `yaml:"signing_keys"`
 	// Providers are the IdPs, by the name resources refer to them with
 	Providers map[string]Provider `yaml:"providers"`

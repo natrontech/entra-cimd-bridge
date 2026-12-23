@@ -10,7 +10,7 @@ import (
 	"github.com/natrontech/entra-cimd-bridge/internal/upstream"
 )
 
-// handleCallback passes the IdP's code on to the client, unchanged, at the redirect URI the signed state names
+// handleCallback passes the IdP's code on to the client at the redirect URI the signed state names, sealed so only that client can redeem it
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
@@ -53,6 +53,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		s.redirectError(w, r, st.RedirectURI, st.State, "server_error", "The identity provider returned no code.", http.StatusFound)
 		return
 	}
+	code = s.ring.Seal(code, purposeCode, st.ClientID, st.Resource, st.RedirectURI)
 	s.metrics.inc("bridge_callbacks_total", "outcome", "code")
 	s.redirectToClient(w, r, st.RedirectURI, url.Values{"code": {code}, "state": {st.State}}, http.StatusFound)
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/natrontech/entra-cimd-bridge/internal/upstream"
 )
 
-// tokenResponse is what the client gets: the IdP's own tokens, without the ID token
+// tokenResponse is what the client gets: the IdP's own tokens, without the ID token and with the refresh token sealed for the client
 type tokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	TokenType    string `json:"token_type"`
@@ -77,7 +77,6 @@ func (s *Server) exchange(r *http.Request) (*upstream.Token, *resource, *tokenEr
 	}
 
 	// The client is checked like at authorization, so the request comes from a client the bridge still accepts
-	// Nothing ties the code or refresh token to that client, so cutting off one that already holds grants takes revoking them at the IdP
 	clientID, problem := clientIDFromRequest(r)
 	if problem != "" {
 		return nil, nil, &tokenError{http.StatusUnauthorized, "invalid_client", problem}
@@ -95,6 +94,8 @@ func (s *Server) exchange(r *http.Request) (*upstream.Token, *resource, *tokenEr
 		return nil, nil, &tokenError{http.StatusBadRequest, "invalid_target", problem}
 	}
 
+	// The IdP sees the same app for every client, so only the bridge can tell that a code or refresh token was issued to this one
+	// Without the check, whoever stole one from a client with private_key_jwt could redeem it by naming a client that needs no key
 	// resource is never forwarded, since Entra rejects it next to scopes, and the mapped scopes stand in for it
 	upstreamForm := url.Values{"grant_type": {grantType}, "scope": {strings.Join(res.scopes, " ")}}
 	switch grantType {
@@ -105,8 +106,10 @@ func (s *Server) exchange(r *http.Request) (*upstream.Token, *resource, *tokenEr
 			return nil, nil, &tokenError{http.StatusBadRequest, "invalid_request", "code, code_verifier and redirect_uri are required."}
 		case !pkceValue.MatchString(verifier):
 			return nil, nil, &tokenError{http.StatusBadRequest, "invalid_request", "The code_verifier must be 43 to 128 characters."}
-		case !doc.AllowsRedirect(redirectURI):
-			return nil, nil, &tokenError{http.StatusBadRequest, "invalid_grant", "The redirect_uri isn't registered for this client."}
+		}
+		code, err := s.ring.Open(code, purposeCode, clientID, res.uri, redirectURI)
+		if err != nil {
+			return nil, nil, &tokenError{http.StatusBadRequest, "invalid_grant", "The code wasn't issued to this client for this MCP server and redirect_uri."}
 		}
 
 		// The IdP issued the code for the bridge's callback, so that is the redirect URI it expects back
@@ -117,7 +120,11 @@ func (s *Server) exchange(r *http.Request) (*upstream.Token, *resource, *tokenEr
 		if form.Get("refresh_token") == "" {
 			return nil, nil, &tokenError{http.StatusBadRequest, "invalid_request", "refresh_token is required."}
 		}
-		upstreamForm.Set("refresh_token", form.Get("refresh_token"))
+		refreshToken, err := s.ring.Open(form.Get("refresh_token"), purposeRefreshToken, clientID, res.uri)
+		if err != nil {
+			return nil, nil, &tokenError{http.StatusBadRequest, "invalid_grant", "The refresh token wasn't issued to this client for this MCP server."}
+		}
+		upstreamForm.Set("refresh_token", refreshToken)
 	}
 
 	tok, err := res.provider.Token(r.Context(), res.creds, upstreamForm)
@@ -134,6 +141,9 @@ func (s *Server) exchange(r *http.Request) (*upstream.Token, *resource, *tokenEr
 			slog.Any("error", err),
 		)
 		return nil, nil, &tokenError{status, code, description}
+	}
+	if tok.RefreshToken != "" {
+		tok.RefreshToken = s.ring.Seal(tok.RefreshToken, purposeRefreshToken, clientID, res.uri)
 	}
 	return tok, res, nil
 }

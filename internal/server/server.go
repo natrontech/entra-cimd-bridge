@@ -24,6 +24,10 @@ const (
 	purposeConsentForm = "consent-form"
 	purposeConsent     = "consent"
 
+	// The purposes the ring seals for
+	purposeCode         = "code"
+	purposeRefreshToken = "refresh-token"
+
 	// flowTTL is how long a person has from the consent page to coming back from the IdP
 	flowTTL = 10 * time.Minute
 	// maxStateLength caps the client's state, which the bridge signs into its own

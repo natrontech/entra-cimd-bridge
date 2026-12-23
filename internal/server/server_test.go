@@ -133,6 +133,26 @@ func TestTokenRequestIsRewritten(t *testing.T) {
 	assert.False(t, got.Form.Has("redirect_uri"))
 }
 
+func TestCodesAndRefreshTokensOnlyWorkForTheirClient(t *testing.T) {
+	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}})
+	thief := strings.Replace(env.ClientID, "/client.json", "/other.json", 1)
+	code, verifier := env.Code(resourceA)
+	redeem := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}, "redirect_uri": {testenv.RedirectURI}, "client_id": {thief}}
+	status, body := env.Token(redeem)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, "invalid_grant", body["error"])
+	assert.Empty(t, env.IdP.TokenRequests(), "the code stays unused")
+
+	redeem.Set("client_id", env.ClientID)
+	status, body = env.Token(redeem)
+	require.Equal(t, http.StatusOK, status, body)
+
+	status, body = env.Token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {body["refresh_token"].(string)}, "client_id": {thief}})
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, "invalid_grant", body["error"])
+	assert.Len(t, env.IdP.TokenRequests(), 1)
+}
+
 func TestTokenAcceptsTheClientIDInBasicAuth(t *testing.T) {
 	env := testenv.New(t, testenv.Options{Resources: []string{resourceA}})
 	code, verifier := env.Code(resourceA)

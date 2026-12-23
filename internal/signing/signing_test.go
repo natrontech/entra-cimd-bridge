@@ -102,3 +102,24 @@ func TestKeysMustBeLongEnough(t *testing.T) {
 	_, err = NewRing([]string{"short"})
 	require.Error(t, err)
 }
+
+func TestSealedValueOnlyOpensWithItsBinding(t *testing.T) {
+	sealed := newRing(t, keyA).Seal("code", "purpose", "client")
+
+	// A rotated ring still opens what the old key sealed
+	r := newRing(t, keyB, keyA)
+	got, err := r.Open(sealed, "purpose", "client")
+	require.NoError(t, err)
+	assert.Equal(t, "code", got)
+
+	for name, open := range map[string]func() (string, error){
+		"another client":  func() (string, error) { return r.Open(sealed, "purpose", "other") },
+		"shifted binding": func() (string, error) { return r.Open(sealed, "purpose client") },
+		"another key":     func() (string, error) { return newRing(t, keyB).Open(sealed, "purpose", "client") },
+		"unsealed value":  func() (string, error) { return r.Open("code", "purpose", "client") },
+		"tampered value":  func() (string, error) { return r.Open("A"+sealed[1:]+"A", "purpose", "client") },
+	} {
+		_, err := open()
+		assert.ErrorIs(t, err, ErrInvalid, name)
+	}
+}
