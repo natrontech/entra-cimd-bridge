@@ -3,9 +3,6 @@ package cimd
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -29,25 +26,9 @@ func (f *Fetcher) FetchJWKS(ctx context.Context, jwksURI string) (*jose.JSONWebK
 		return set, nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
+	body, _, err := f.get(ctx, jwksURI, jwksMaxSize)
 	if err != nil {
 		return nil, &Error{msg: "The client's signing keys can't be fetched.", cause: err}
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := f.client.Do(req)
-	if err != nil {
-		return nil, &Error{msg: "The client's signing keys can't be fetched.", cause: err}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, &Error{msg: "The client's signing keys can't be fetched.", cause: fmt.Errorf("status %d", resp.StatusCode)}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, jwksMaxSize+1))
-	if err != nil {
-		return nil, &Error{msg: "The client's signing keys can't be fetched.", cause: err}
-	}
-	if len(body) > jwksMaxSize {
-		return nil, &Error{msg: "The client's signing keys are larger than 64 KiB."}
 	}
 	var set jose.JSONWebKeySet
 	if err = json.Unmarshal(body, &set); err != nil {

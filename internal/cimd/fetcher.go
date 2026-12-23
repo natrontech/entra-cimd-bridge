@@ -23,7 +23,7 @@ type Options struct {
 	RootCAs *x509.CertPool
 	// MaxSize caps a document, 5 KiB by default as the CIMD draft suggests
 	MaxSize int64
-	// Timeout caps a whole fetch, 5 seconds by default
+	// Timeout caps a whole fetch, and the wait for its turn before it, 5 seconds by default
 	Timeout time.Duration
 	// DefaultTTL is how long a document without cache headers is kept, 5 minutes by default
 	DefaultTTL time.Duration
@@ -38,6 +38,9 @@ type Options struct {
 // maxHeaderBytes caps the response headers of a document host, which would otherwise be allowed 10 MiB next to a body of a few KiB
 const maxHeaderBytes = 64 << 10
 
+// maxConcurrentFetches caps the memory that requests naming slow hosts can hold at once, where further fetches wait for their turn
+const maxConcurrentFetches = 100
+
 // Fetcher resolves client IDs to their validated metadata documents, caching them as their HTTP cache headers allow
 // The cache only saves fetches, so the bridge stays stateless
 type Fetcher struct {
@@ -45,6 +48,8 @@ type Fetcher struct {
 	opts   Options
 	client *http.Client
 	now    func() time.Time
+	// slots holds a value for every running fetch
+	slots chan struct{}
 
 	mu      sync.Mutex
 	entries map[string]entry
@@ -79,16 +84,26 @@ func NewFetcher(policy Policy, opts Options) *Fetcher {
 		opts.Observe = func(string) {}
 	}
 
-	f := &Fetcher{policy: policy, opts: opts, now: time.Now, entries: map[string]entry{}, jwksEntries: map[string]jwksEntry{}}
+	f := &Fetcher{policy: policy, opts: opts, now: time.Now, entries: map[string]entry{}, jwksEntries: map[string]jwksEntry{}, slots: make(chan struct{}, maxConcurrentFetches)}
 	refuse := refusePrivate
 	if opts.AllowPrivateAddresses {
 		refuse = func(netip.AddrPort) bool { return false }
 	}
 	dialer := &net.Dialer{Timeout: opts.Timeout, Control: dialControl(refuse)}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		deadline := time.Now().Add(opts.Timeout)
+		conn, err := dialer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+
+		// The transport finishes connecting even after a fetch gave up, so the connection ends itself in time for the fetch's slot
+		return conn, conn.SetDeadline(deadline)
+	}
 	transport := &http.Transport{
 		// A proxy would connect to the target itself, so the dial check would only ever see the proxy's address
 		Proxy:                  nil,
-		DialContext:            dialer.DialContext,
+		DialContext:            dial,
 		TLSClientConfig:        &tls.Config{RootCAs: opts.RootCAs, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout:    opts.Timeout,
 		ResponseHeaderTimeout:  opts.Timeout,
@@ -98,7 +113,6 @@ func NewFetcher(policy Policy, opts Options) *Fetcher {
 		DisableKeepAlives: true,
 	}
 	f.client = &http.Client{
-		Timeout:   opts.Timeout,
 		Transport: transport,
 		// The CIMD draft forbids following redirects, since an open redirect on an allowed host would let another host serve documents in its name
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -137,33 +151,55 @@ func (f *Fetcher) Fetch(ctx context.Context, clientID string) (*Document, error)
 }
 
 func (f *Fetcher) fetch(ctx context.Context, clientID string) (*Document, time.Duration, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
+	body, header, err := f.get(ctx, clientID, f.opts.MaxSize)
 	if err != nil {
 		return nil, 0, &Error{msg: "The client's metadata document can't be fetched.", cause: err}
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := f.client.Do(req)
-	if err != nil {
-		return nil, 0, &Error{msg: "The client's metadata document can't be fetched.", cause: err}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, 0, &Error{msg: "The client's metadata document can't be fetched.", cause: fmt.Errorf("status %d", resp.StatusCode)}
-	}
-
-	// Reading one byte past the limit tells a document that ends right at it from one that goes on
-	body, err := io.ReadAll(io.LimitReader(resp.Body, f.opts.MaxSize+1))
-	if err != nil {
-		return nil, 0, &Error{msg: "The client's metadata document can't be fetched.", cause: err}
-	}
-	if int64(len(body)) > f.opts.MaxSize {
-		return nil, 0, reject("The client's metadata document is larger than %d bytes.", f.opts.MaxSize)
 	}
 	doc, err := parseDocument(clientID, body)
 	if err != nil {
 		return nil, 0, err
 	}
-	return doc, f.ttl(resp.Header), nil
+	return doc, f.ttl(header), nil
+}
+
+// get fetches a JSON document of at most maxSize bytes through the guarded transport
+func (f *Fetcher) get(ctx context.Context, url string, maxSize int64) ([]byte, http.Header, error) {
+	// Wait for a slot, unless the caller gives up first
+	waitCtx, cancelWait := context.WithTimeout(ctx, f.opts.Timeout)
+	defer cancelWait()
+	select {
+	case f.slots <- struct{}{}:
+		defer func() { <-f.slots }()
+	case <-waitCtx.Done():
+		return nil, nil, fmt.Errorf("too many fetches at once: %w", waitCtx.Err())
+	}
+
+	// The fetch keeps its slot until it ends even if the caller is gone, since the transport goes on connecting and aborted requests would get around the limit
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.opts.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+
+	// Reading one byte past the limit tells a document that ends right at it from one that goes on
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(body)) > maxSize {
+		return nil, nil, fmt.Errorf("larger than %d bytes", maxSize)
+	}
+	return body, resp.Header, nil
 }
 
 // ttl is how long a response may be cached according to its Cache-Control and Age headers, within the fetcher's bounds

@@ -1,13 +1,16 @@
 package cimd
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -338,7 +341,7 @@ func TestFetchSizeLimit(t *testing.T) {
 	})
 	_, err := ds.fetcher(t, Options{}).Fetch(t.Context(), ds.URL+"/client.json")
 	require.Error(t, err)
-	assert.Contains(t, Message(err), "larger than")
+	assert.ErrorContains(t, err, "larger than")
 }
 
 func TestFetchRejectsHostsOutsideThePolicy(t *testing.T) {
@@ -357,6 +360,51 @@ func TestFetchRejectsPrivateAddresses(t *testing.T) {
 	_, err = NewFetcher(policy, Options{}).Fetch(t.Context(), ds.URL+"/client.json")
 	require.ErrorIs(t, err, errBlocked)
 	assert.EqualValues(t, 0, ds.fetches.Load())
+}
+
+func TestFetchesAreLimited(t *testing.T) {
+	release := make(chan struct{})
+	ds := newDocumentServer(t, func(w http.ResponseWriter, r *http.Request, id string) {
+		<-release
+		serveDocument("")(w, r, id)
+	})
+	f := ds.fetcher(t, Options{})
+	var wg sync.WaitGroup
+	for i := range maxConcurrentFetches + 20 {
+		wg.Go(func() {
+			_, err := f.Fetch(t.Context(), fmt.Sprintf("%s/%d.json", ds.URL, i))
+			assert.NoError(t, err)
+		})
+	}
+	assert.Eventually(t, func() bool { return ds.fetches.Load() == maxConcurrentFetches }, 3*time.Second, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	assert.EqualValues(t, maxConcurrentFetches, ds.fetches.Load(), "the others wait")
+	close(release)
+	wg.Wait()
+	assert.EqualValues(t, maxConcurrentFetches+20, ds.fetches.Load())
+}
+
+func TestAbortedFetchesKeepTheirSlot(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	ds := newDocumentServer(t, func(w http.ResponseWriter, r *http.Request, id string) {
+		close(started)
+		<-release
+		serveDocument("")(w, r, id)
+	})
+	f := ds.fetcher(t, Options{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error)
+	go func() {
+		_, err := f.Fetch(ctx, ds.URL+"/client.json")
+		done <- err
+	}()
+	<-started
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	assert.Len(t, f.slots, 1)
+	close(release)
+	assert.NoError(t, <-done)
+	assert.Empty(t, f.slots)
 }
 
 func TestFetchLeavesNoConnectionOpen(t *testing.T) {
