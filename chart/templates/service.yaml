@@ -12,6 +12,19 @@ spec:
     - name: http
       port: {{ .Values.service.port }}
       targetPort: http
+---
+# The metrics have no authentication, so they get a Service that stays inside the cluster whatever service.type is
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bridge.fullname" . | trunc 55 | trimSuffix "-" }}-metrics
+  labels:
+    {{- include "bridge.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "bridge.selectorLabels" . | nindent 4 }}
+  ports:
     - name: metrics
       port: 9090
       targetPort: metrics
