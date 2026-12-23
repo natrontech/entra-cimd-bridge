@@ -199,6 +199,8 @@ func TestBlockedAddresses(t *testing.T) {
 		"::ffff:192.168.1.1": true,
 		"64:ff9b::a9fe:a9fe": true,
 		"fd00:ec2::254":      true,
+		"64:ff9b:1::a00:5":   true,
+		"fec0::1":            true,
 		"0.0.0.0":            true,
 		"1.1.1.1":            false,
 		"64:ff9b::101:101":   false,
