@@ -47,7 +47,7 @@ func TestFetchJWKSValidatesAndCaches(t *testing.T) {
 	pool.AddCert(server.Certificate())
 	policy, err := NewPolicy([]string{"127.0.0.1"})
 	require.NoError(t, err)
-	fetcher := NewFetcher(policy, Options{AllowPrivateAddresses: true, RootCAs: pool, MaxEntries: 2})
+	fetcher := NewFetcher(policy, Options{AllowPrivateAddresses: true, RootCAs: pool})
 	now := time.Now()
 	fetcher.now = func() time.Time { return now }
 	jwksURI := server.URL + "/jwks.json"

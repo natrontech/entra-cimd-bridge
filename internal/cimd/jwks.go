@@ -10,7 +10,9 @@ import (
 
 const (
 	// jwksMaxSize caps a client's published key set
-	jwksMaxSize = 64 << 10
+	jwksMaxSize = 16 << 10
+	// jwksMaxEntries caps the number of cached key sets, which take up many times their JSON size in memory
+	jwksMaxEntries = 100
 	// jwksTTL is how long a fetched key set is reused
 	jwksTTL = 5 * time.Minute
 )
@@ -64,7 +66,7 @@ func (f *Fetcher) storeJWKS(uri string, set *jose.JSONWebKeySet) {
 			delete(f.jwksEntries, key)
 		}
 	}
-	if f.opts.MaxEntries > 0 && len(f.jwksEntries) >= f.opts.MaxEntries {
+	if len(f.jwksEntries) >= jwksMaxEntries {
 		return
 	}
 	f.jwksEntries[uri] = jwksEntry{set: set, expires: now.Add(jwksTTL)}
