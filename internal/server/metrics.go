@@ -47,15 +47,17 @@ func (m *metrics) inc(name string, labels ...string) {
 }
 
 func (m *metrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	// The lock is released before writing, since a scraper that stalls the write would otherwise block every sign-in
 	var b strings.Builder
+	m.mu.Lock()
 	for _, name := range slices.Sorted(maps.Keys(m.series)) {
 		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s counter\n", name, metricHelp[name], name)
 		for _, labels := range slices.Sorted(maps.Keys(m.series[name])) {
 			fmt.Fprintf(&b, "%s%s %g\n", name, strings.TrimSuffix(labels, "{}"), m.series[name][labels])
 		}
 	}
+	m.mu.Unlock()
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))
 }
